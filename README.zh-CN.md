@@ -56,7 +56,16 @@
 
 ## 快速开始（100% 可逆）
 
-### 1. 应用双层全局策略（需管理员 PowerShell）
+### 方式一：直接下载开箱即用（推荐，双击即可）
+
+1. 前往 [**Releases 页面**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) 下载 **`ryzen-ftpm-stutter-mitigation-v1.0.0.zip`** 并解压到任意目录。
+2. 双击 **`1-Apply-Mitigation.cmd`**（按提示选 `[1] Standard` 仅 WebView2/Edge 策略 或 `[2] Full` 含系统云搜索/后台清理，点“是”授予管理员权限）。
+3. 重启运行中的 WebView2 应用（或重启电脑），双击 **`2-Verify-Mitigation.cmd`** 实时验证 `oneauth.dll` 与 `aadWamExtension.dll` 是否已彻底清零。
+4. 随时想一键恢复默认？双击 **`3-Revert-Mitigation.cmd`** 即可。
+
+### 方式二：PowerShell 命令行用法
+
+#### 1. 应用双层全局策略（需管理员 PowerShell）
 
 ```powershell
 # 第一层（Edge OS 单点登录策略）+ 第二层（WebView2 全局 152 字符加载器策略）

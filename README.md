@@ -56,7 +56,16 @@ During live testing we discovered a critical, undocumented trap:
 
 ## Quick Start (100% Reversible)
 
-### 1. Apply the 2-Layer Global Policy (Administrator PowerShell)
+### Option A: Out-of-the-Box Download (Recommended — Just Double-Click)
+
+1. Download **`ryzen-ftpm-stutter-mitigation-v1.0.0.zip`** from [**Releases**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) and unzip it anywhere.
+2. Double-click **`1-Apply-Mitigation.cmd`** (choose `[1] Standard` or `[2] Full`, and accept the UAC prompt).
+3. Restart your running WebView2 apps (or reboot), then double-click **`2-Verify-Mitigation.cmd`** to verify `oneauth.dll` and `aadWamExtension.dll` are completely eliminated.
+4. Want to undo everything anytime? Double-click **`3-Revert-Mitigation.cmd`**.
+
+### Option B: PowerShell / CLI Usage
+
+#### 1. Apply the 2-Layer Global Policy (Administrator PowerShell)
 
 ```powershell
 # Layer 1 (Edge OS-SSO policies) + Layer 2 (WebView2 152-char global loader policy)
