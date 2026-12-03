@@ -58,7 +58,7 @@ if (-not $wv2Procs) {
     foreach ($wp in $wv2Procs) {
         $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($wp.ParentProcessId)" -ErrorAction SilentlyContinue
         $parentName = if ($parent) { $parent.Name } else { "PID $($wp.ParentProcessId)" }
-        $hasFlag = ($wp.CommandLine -match 'msLoadOneAuthInBackground') -and ($wp.CommandLine -match 'msEnableProfileAADAccountSSO')
+        $hasFlag = ($wp.CommandLine -match 'msLoadOneAuthInBackground') -and ($wp.CommandLine -match 'msEnableProfileAADAccountSSO') -and ($wp.CommandLine -match 'msPinWAMDLLsOnWin10')
 
         $badDlls = @()
         $inspectNote = ''

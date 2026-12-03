@@ -50,7 +50,7 @@ Read the full millisecond-by-millisecond forensic proof in [docs/CASE_STUDY.md](
 
 During live testing we discovered a critical, undocumented trap:
 - If the `HKLM\...\WebView2\AdditionalBrowserArguments` string (`*`) exceeds **~255/260 characters (`MAX_PATH`)**, the WebView2 loader **silently ignores the entire policy** and reverts to default flags (reloading `oneauth.dll`!).
-- Our script uses a carefully trimmed **152-character, 6-feature** `--disable-features` list that merges cleanly into WebView2 and eliminates **both** `oneauth.dll` and `aadWamExtension.dll` from Win32 WebView2 apps.
+- Our script uses a carefully trimmed **235-character, 9-feature** `--disable-features` list (including `msPinWAMDLLsOnWin10`, `msEnableAADWebToBrowserSignIn`, and `msAllowMSAPrtSSOForNonMSAProfile`) that merges cleanly into WebView2 and eliminates **both** `oneauth.dll` and `aadWamExtension.dll` — even in WebView2 apps that load external web pages.
 
 ---
 
@@ -58,7 +58,7 @@ During live testing we discovered a critical, undocumented trap:
 
 ### Option A: Out-of-the-Box Download (Recommended — Just Double-Click)
 
-1. Download **`ryzen-ftpm-stutter-mitigation-v1.0.0.zip`** from [**Releases**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) and unzip it anywhere.
+1. Download the latest release zip (**`ryzen-ftpm-stutter-mitigation-v1.0.1.zip`**) from [**Releases**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) and unzip it anywhere.
 2. Double-click **`1-Apply-Mitigation.cmd`** (choose `[1] Standard` or `[2] Full`, and accept the UAC prompt).
 3. Restart your running WebView2 apps (or reboot), then double-click **`2-Verify-Mitigation.cmd`** to verify `oneauth.dll` and `aadWamExtension.dll` are completely eliminated.
 4. Want to undo everything anytime? Double-click **`3-Revert-Mitigation.cmd`**.
@@ -68,7 +68,7 @@ During live testing we discovered a critical, undocumented trap:
 #### 1. Apply the 2-Layer Global Policy (Administrator PowerShell)
 
 ```powershell
-# Layer 1 (Edge OS-SSO policies) + Layer 2 (WebView2 152-char global loader policy)
+# Layer 1 (Edge OS-SSO policies) + Layer 2 (WebView2 235-char 9-feature global loader policy)
 # Keeps your Microsoft Account and Edge bookmark/password sync working!
 .\scripts\Apply-WebView2Mitigation.ps1
 
@@ -88,7 +88,7 @@ Close and reopen your WebView2 apps (or reboot), then run (no admin required):
 
 Expected output for Win32 WebView2 apps:
 ```text
-Length : 152 chars (MUST be < 255 to avoid silent WebView2 drop)
+Length : 235 chars (MUST be < 255 to avoid silent WebView2 drop)
 PID=... Host=YourWebView2App.exe  FlagsApplied=True  | CLEAN (0 oneauth/aadWamExtension DLLs)
 ```
 

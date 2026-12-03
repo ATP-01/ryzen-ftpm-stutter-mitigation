@@ -50,7 +50,7 @@
 
 在实测验证中我们踩出一个**官方文档未写明的关键坑**：
 - 如果注册表 `HKLM\...\WebView2\AdditionalBrowserArguments` 下的 `*` 值长度超过 **~255/260 字符（`MAX_PATH`）**，WebView2 加载器会**静默丢弃整条策略**，不会报错，但进程会退回默认参数并继续加载 `oneauth.dll`！
-- 本仓库脚本采用经过实测精简的 **152 字符 / 6 个精准特性开关**，既稳稳低于长度限制，又能同时将 Win32 WebView2 进程里的 **`oneauth.dll` 与 `aadWamExtension.dll` 彻底清零**。
+- 本仓库脚本采用经过实测打磨的 **235 字符 / 9 个精准特性开关**（包含 `msPinWAMDLLsOnWin10`、`msEnableAADWebToBrowserSignIn` 与 `msAllowMSAPrtSSOForNonMSAProfile`），既稳稳低于长度限制，又能同时将本地页面与加载外网页面的 Win32 WebView2 进程里的 **`oneauth.dll` 与 `aadWamExtension.dll` 彻底清零**。
 
 ---
 
@@ -58,7 +58,7 @@
 
 ### 方式一：直接下载开箱即用（推荐，双击即可）
 
-1. 前往 [**Releases 页面**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) 下载 **`ryzen-ftpm-stutter-mitigation-v1.0.0.zip`** 并解压到任意目录。
+1. 前往 [**Releases 页面**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) 下载最新版 **`ryzen-ftpm-stutter-mitigation-v1.0.1.zip`** 并解压到任意目录。
 2. 双击 **`1-Apply-Mitigation.cmd`**（按提示选 `[1] Standard` 仅 WebView2/Edge 策略 或 `[2] Full` 含系统云搜索/后台清理，点“是”授予管理员权限）。
 3. 重启运行中的 WebView2 应用（或重启电脑），双击 **`2-Verify-Mitigation.cmd`** 实时验证 `oneauth.dll` 与 `aadWamExtension.dll` 是否已彻底清零。
 4. 随时想一键恢复默认？双击 **`3-Revert-Mitigation.cmd`** 即可。
@@ -68,7 +68,7 @@
 #### 1. 应用双层全局策略（需管理员 PowerShell）
 
 ```powershell
-# 第一层（Edge OS 单点登录策略）+ 第二层（WebView2 全局 152 字符加载器策略）
+# 第一层（Edge OS 单点登录策略）+ 第二层（WebView2 全局 235 字符 9 参数加载器策略）
 # 保留你的 Windows 微软账户，且不影响 Edge 自身的书签/密码同步！
 .\scripts\Apply-WebView2Mitigation.ps1
 
@@ -88,7 +88,7 @@
 
 正常生效后，你会看到类似输出：
 ```text
-Length : 152 chars (MUST be < 255 to avoid silent WebView2 drop)
+Length : 235 chars (MUST be < 255 to avoid silent WebView2 drop)
 PID=... Host=YourWebView2App.exe  FlagsApplied=True  | CLEAN (0 oneauth/aadWamExtension DLLs)
 ```
 

@@ -8,8 +8,9 @@
     Layer 1 (HKLM:\SOFTWARE\Policies\Microsoft\Edge):
       Disables automatic OS-account website/implicit SSO probes (keeps Edge bookmarks/passwords sync).
     Layer 2 (HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments):
-      Sets a carefully trimmed 152-char 6-feature --disable-features flag under '*' so WebView2 apps
-      stop loading oneauth.dll and aadWamExtension.dll (stays well below WebView2's ~255-char limit).
+      Sets a carefully trimmed 235-char 9-feature --disable-features flag under '*' so WebView2 apps
+      (including apps loading external web pages) stop loading oneauth.dll and aadWamExtension.dll,
+      while staying safely below WebView2's ~255-char silent-drop limit.
     Optional (-IncludeSystemPolicies):
       Disables Windows CloudContent consumer features/soft-landing, Store auto-download, and Search
       cloud account highlights to further cut background WAM/wlidsvc/TPM traffic.
@@ -57,10 +58,10 @@ if ($PSCmdlet.ShouldProcess($edgeKey, "Apply Layer 1 Edge OS-SSO policies")) {
 # Layer 2: WebView2 Global Loader Policy
 # IMPORTANT: Keep value strictly under ~255 chars (WebView2 silently ignores overly long strings!).
 $wv2Key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
-$wv2Args = '--disable-features=msLoadOneAuthInBackground,msOneAuthWAM,msForceOneAuthWAM,msCacheWebAccounts,msEnableProfileAADAccountSSO,msEnableProfileMSAAccountSSO'
+$wv2Args = '--disable-features=msLoadOneAuthInBackground,msOneAuthWAM,msForceOneAuthWAM,msCacheWebAccounts,msEnableProfileAADAccountSSO,msEnableProfileMSAAccountSSO,msPinWAMDLLsOnWin10,msEnableAADWebToBrowserSignIn,msAllowMSAPrtSSOForNonMSAProfile'
 
-if ($wv2Args.Length -ge 250) {
-    throw "Safety check failed: AdditionalBrowserArguments length ($($wv2Args.Length)) approaches WebView2's 255-char limit."
+if ($wv2Args.Length -ge 255) {
+    throw "Safety check failed: AdditionalBrowserArguments length ($($wv2Args.Length)) hits WebView2's ~255-char limit."
 }
 
 if ($PSCmdlet.ShouldProcess($wv2Key, "Apply Layer 2 WebView2 AdditionalBrowserArguments (len=$($wv2Args.Length))")) {

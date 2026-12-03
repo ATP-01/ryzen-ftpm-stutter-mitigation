@@ -54,11 +54,12 @@
 ### 实测踩出的 WebView2 ~255 字符隐藏上限
 在第一轮加固时，我们把 `HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments` 的 `*` 值写成了包含 10 个特性开关、总长 **296 字符** 的字符串：
 - 重启 WebView2 应用后，通过检查 `Win32_Process.CommandLine` 发现：WebView2 加载器**静默丢弃了整条自定义参数**，退回默认参数并重新加载了 `oneauth.dll` 和 `aadWamExtension.dll`！
-- 当我们将其精简到 **152 字符、6 个核心特性开关**：
+- 当我们先精简到 **152 字符、6 个核心特性开关** 后，仅加载本地界面的 WebView2 应用立刻清零；但在进一步测试**会加载真实外网页面的第三方 WebView2 应用**时，发现虽然 `oneauth.dll` 已被拦住，却仍会漏加载 `aadWamExtension.dll`。
+- 随后我们补入 `msPinWAMDLLsOnWin10`、`msEnableAADWebToBrowserSignIn` 和 `msAllowMSAPrtSSOForNonMSAProfile`，组成总长 **235 字符、9 个核心特性开关**（依然稳稳低于 ~255 字符上限）：
   ```text
-  --disable-features=msLoadOneAuthInBackground,msOneAuthWAM,msForceOneAuthWAM,msCacheWebAccounts,msEnableProfileAADAccountSSO,msEnableProfileMSAAccountSSO
+  --disable-features=msLoadOneAuthInBackground,msOneAuthWAM,msForceOneAuthWAM,msCacheWebAccounts,msEnableProfileAADAccountSSO,msEnableProfileMSAAccountSSO,msPinWAMDLLsOnWin10,msEnableAADWebToBrowserSignIn,msAllowMSAPrtSSOForNonMSAProfile
   ```
-  重新拉起 WebView2 进程后，6 个开关全部完整合并进了命令行，且实测进程模块列表中 **`oneauth.dll` 与 `aadWamExtension.dll` 双双彻底清零**。
+  重新拉起加载外网的 WebView2 应用后，9 个开关全部完整合并进了命令行，且实测进程模块列表中 **`oneauth.dll`、`aadWamExtension.dll` 与 `MicrosoftAccountWAMExtension.dll` 全部彻底清零**。
 
 ### 关于 Edge / WebView2 更新后的持久性
 - 两层策略均写入 `HKLM:\SOFTWARE\Policies\Microsoft\Edge\...`，不会被 Edge 或 WebView2 常规升级覆盖，且对本机所有用户全局生效。

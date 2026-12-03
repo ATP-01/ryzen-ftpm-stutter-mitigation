@@ -54,11 +54,12 @@ Throughout the preceding 12+ active minutes of trace data, there were **zero** g
 ### First Attempt & Discovery of the ~255-char WebView2 Limit
 When we initially set `HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments` (`*`) to a 10-feature, **296-character** `--disable-features=...` string:
 - Upon restarting the WebView2 app, inspecting its `Win32_Process.CommandLine` revealed that WebView2 **dropped our entire `AdditionalBrowserArguments` string** and silently fell back to its default flags — reloading `oneauth.dll` and `aadWamExtension.dll`!
-- Trimming the policy to a **152-character, 6-feature** string:
+- Trimming the policy to a **152-character, 6-feature** list immediately cleared local WebView2 apps. However, follow-up live testing on a third-party WebView2 app that loads external web pages revealed it still loaded `aadWamExtension.dll` (even with `oneauth.dll` blocked).
+- Expanding to a **235-character, 9-feature** string (adding `msPinWAMDLLsOnWin10`, `msEnableAADWebToBrowserSignIn`, and `msAllowMSAPrtSSOForNonMSAProfile` — still safely below the ~255-char limit):
   ```text
-  --disable-features=msLoadOneAuthInBackground,msOneAuthWAM,msForceOneAuthWAM,msCacheWebAccounts,msEnableProfileAADAccountSSO,msEnableProfileMSAAccountSSO
+  --disable-features=msLoadOneAuthInBackground,msOneAuthWAM,msForceOneAuthWAM,msCacheWebAccounts,msEnableProfileAADAccountSSO,msEnableProfileMSAAccountSSO,msPinWAMDLLsOnWin10,msEnableAADWebToBrowserSignIn,msAllowMSAPrtSSOForNonMSAProfile
   ```
-  immediately succeeded: WebView2 merged all 6 flags into its runtime command line, and live DLL inspection confirmed **zero** loads of both `oneauth.dll` and `aadWamExtension.dll`.
+  immediately succeeded: WebView2 merged all 9 flags cleanly into its runtime command line, and live DLL inspection confirmed **zero** loads of `oneauth.dll`, `aadWamExtension.dll`, and `MicrosoftAccountWAMExtension.dll` even on external-web WebView2 apps.
 
 ### Survival Across Edge / WebView2 Updates
 - Storing Layer 1 and Layer 2 under `HKLM:\SOFTWARE\Policies\Microsoft\Edge\...` survives Edge & WebView2 auto-updates cleanly and applies to all users on the machine.
