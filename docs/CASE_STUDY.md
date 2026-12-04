@@ -64,3 +64,28 @@ When we initially set `HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\Additiona
 ### Survival Across Edge / WebView2 Updates
 - Storing Layer 1 and Layer 2 under `HKLM:\SOFTWARE\Policies\Microsoft\Edge\...` survives Edge & WebView2 auto-updates cleanly and applies to all users on the machine.
 - Use `scripts/Verify-Mitigation.ps1` after major WebView2 runtime updates to verify that the feature names remain effective.
+
+## 5. Follow-Up 51-Minute Trace: Catching the Kernel's Own `cng.sys -> tpm.sys` ~9-Minute RNG Polling
+
+After applying the 9-flag WebView2 mitigation, user-space stutters dropped dramatically. To verify whether any other trigger remained, we ran a 51-minute capture (`288 MB`, `7,281,628` events, `0` dropped) and caught one remaining `1,156 ms` freeze (`18` consecutive 65–70 ms gaps + `24× Audio Event 118`):
+
+- **`oneauth.dll` loads across all 51 minutes**: **`0`**
+- **`wlidsvc` service status**: **`Stopped`** (never launched!)
+- **New `PROC` / `IMG` / `THRD` events in the 5 seconds before freeze**: **`0`**
+
+Mapping every `SampledProfile` instruction pointer back to kernel drivers and thread IDs revealed the true second culprit — **the Windows kernel itself (`PID=4 System, TID=488`) calling `tpm.sys` every ~8–9 minutes**:
+
+```text
+[11:03:12.150] PID=4 (System) TID=488 | tpm.sys
+[11:12:11.172] PID=4 (System) TID=488 | tpm.sys  (+8m 59s)
+[11:21:10.477] PID=4 (System) TID=488 | tpm.sys  (+8m 59s)
+[11:29:11.393] PID=4 (System) TID=488 | tpm.sys  (+8m 01s)
+[11:37:59.554] PID=4 (System) TID=488 | tpm.sys  (+8m 48s -> -1.2 ms before 18x66 ms freeze!)
+[11:38:00.893] PID=4 (System) TID=488 | tpm.sys  (returns immediately after freeze ends!)
+```
+
+### Root Mechanism & Tier-2 Resolution
+- Windows `cng.sys` (`Microsoft-Windows-Crypto-RNG`) periodically polls `tpm.sys` (`TPM2_GetRandom`) every ~8–9 minutes to reseed the kernel entropy pool. While most polls finish harmlessly in a few milliseconds (`11:03`–`11:29`), whenever the legacy `3.57.0.5` AMD fTPM firmware hits an internal SPI-flash erase/write cycle during one of these polls (`11:37:59.554`), it halts all 16 CPU cores for `1.15 s`.
+- Notably, **Linux kernel 6.4+** fixed this exact symptom by blocklisting `hwrng` (`TPM2_GetRandom`) on affected AMD fTPM versions, whereas Windows exposes no separate toggle to disable `cng.sys` TPM entropy harvesting while keeping `tpm.sys` attached.
+- **Tier-2 Cure (Verified Live)**: Because Device Manager grays out "Disable device" on `ACPI\MSFT0101`, setting `HKLM:\SYSTEM\CurrentControlSet\Services\TPM\Start = 4` (via `scripts/Set-TpmDriverState.ps1 -Action Disable`, after verifying BitLocker is OFF and password sign-in works via `Win+L`) cleanly prevents Windows PnP from attaching the fTPM device (`CM_PROB_DISABLED_SERVICE`, `Win32_Tpm` empty, `AMD PSP 10.0 Device` stays `OK`, zero BIOS modding and zero renaming `tpm.sys`). Upon rebooting on Windows 11 Personal, signing in once with the Microsoft Account password allowed re-enrolling both **PIN and Fingerprint in software protection mode** while keeping the Microsoft Account intact.
+

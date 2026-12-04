@@ -1,112 +1,81 @@
-# Ryzen fTPM Stutter Mitigation (No BIOS Update / Keep Microsoft Account)
+# Ryzen fTPM Stutter Mitigation & Root Cure (No BIOS Update / Keep Microsoft Account)
 
 English | [简体中文](./README.zh-CN.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OS: Windows 10/11](https://img.shields.io/badge/OS-Windows%2010%2F11-0078D6.svg)](#)
 
-**A proven, reversible mitigation for intermittent 1–2 second audio + mouse freezes on legacy AMD Ryzen 5000 laptops stuck on pre-AGESA 1.2.0.7 BIOS (AMD Advisory `PA-410`) — without switching away from your Microsoft Account or breaking Edge sync.**
+**A battle-tested, 100% reversible Two-Tier solution for intermittent 1–2 second audio + mouse freezes on legacy AMD Ryzen 5000 laptops stuck on pre-AGESA 1.2.0.7 BIOS (AMD Advisory `PA-410`) — without flashing risky modded BIOSes or leaving your Microsoft Account.**
 
 > **Not sure if your freeze is caused by AMD fTPM vs. a kernel driver/DPC/NVMe issue?**
-> Capture and diagnose it first with our companion tool: [**win-flight-recorder**](https://github.com/ATP-01/win-flight-recorder) (zero-ADK pure-Python ETW analyzer — catches all-core hardware freeze holes that LatencyMon misses!).
+> Diagnose it first with our companion tool: [**win-flight-recorder**](https://github.com/ATP-01/win-flight-recorder) (zero-ADK pure-Python ETW analyzer — catches all-core hardware freeze holes that LatencyMon misses!).
 
 ---
 
-## Why This Exists
+## Choose Your Tier (Both 100% Reversible & Keep Microsoft Account)
 
-Many 2021-era AMD Ryzen 5000 laptops (e.g., Xiaomi Mi Notebook Pro 14 Ryzen Edition and several older OEM thin-and-lights) stopped receiving BIOS updates **before AMD AGESA 1.2.0.7** (fTPM firmware `3.57.x` instead of `3.92+`), and their locked OEM BIOS has **no toggle to disable fTPM**.
+Through live ETW kernel forensics, we proved there are **TWO separate triggers** hitting vulnerable pre-AGESA 1.2.0.7 AMD fTPM firmware (`3.57.x`) on Windows 11:
 
-Whenever Windows performs certain TPM NVRAM/crypto operations (AMD Advisory **PA-410**), the SPI flash bus stalls and **freezes all CPU cores simultaneously for 1–2 seconds**, causing:
-- Robotic/stuttering audio (`Microsoft-Windows-Audio Event 118: Pump: missed deadline`)
-- Frozen mouse cursor & UI
-- **LatencyMon reports completely normal latency** (`Max DPC < 0.5 ms`, `Max ISR < 0.2 ms`) because the stall happens below the OS kernel!
+1. **User-space apps** (especially third-party **WebView2** apps silently loading `oneauth.dll` + `aadWamExtension.dll` → `wlidsvc` → `tbs.dll` → fTPM).
+2. **Windows kernel itself** (`cng.sys` / `PID 4 System`) polling `tpm.sys` (`TPM2_GetRandom`) every **~8–9 minutes** for entropy pool reseeding — the exact same bug Linux kernel `6.4+` patched by blocklisting AMD fTPM `hwrng`!
 
-Most advice online tells you to abandon your Microsoft Account, wipe Windows, or disable TPM entirely. **We captured a live freeze with ETW and uncovered a hidden, preventable trigger.**
-
----
-
-## The Hidden Trigger We Caught Live
-
-Using a 288 MB RAM-only WPR circular trace (`0` dropped events), we caught the exact millisecond chain behind a random 1.15-second desktop freeze while simply opening a **non-Microsoft desktop app built on WebView2**:
-
-```text
-Third-party WebView2 app opens
-  └─► msedgewebview2.exe loads oneauth.dll (+0 ms)
-        └─► loads aadWamExtension.dll (+27 ms)
-              └─► TokenBroker (svchost) -> BackgroundTaskHost (AAD.Core.dll) (+90 ms)
-                    └─► wlidsvc (svchost) loads wlidsvc.dll (+143 ms) & tbs.dll [TPM Base Services] (+187 ms)
-                          └─► 35 ms later: 18 consecutive full-CPU hardware freeze holes
-                              (16 × 63–69 ms + 47 ms + 40 ms = 1,146.4 ms total silence; max DPC only 0.44 ms!)
-                                └─► audiodg.exe: 21× Audio Event 118 (Pump missed deadline, -506 ms)
-```
-
-Even when you **never open Microsoft Store, Widgets, or Edge**, ordinary third-party WebView2 apps silently load `oneauth.dll` and `aadWamExtension.dll` to probe your Windows OS account (WAM / `wlidsvc` / `tbs.dll`), hammering the buggy pre-AGESA 1.2.0.7 fTPM!
-
-Read the full millisecond-by-millisecond forensic proof in [docs/CASE_STUDY.md](docs/CASE_STUDY.md).
+| Tier | What It Does | Stutter Reduction | Keeps TPM 2.0 / BitLocker / Valorant / Hardware Passkeys? | Keeps Microsoft Account & Fingerprint? |
+|---|---|---|---|---|
+| **Tier 1** (`1-Apply-Mitigation.cmd`) | Global `HKLM` Edge + WebView2 9-flag policy (`235` chars, `< 255` limit) | Eliminates **all** app/WebView2-triggered stutters (zero `oneauth.dll` / `wlidsvc` activity); only rare kernel RNG stalls remain | **YES (100% intact)** | **YES (100% intact)** |
+| **Tier 2** (`4-Toggle-TPM-Driver-Advanced.cmd`) | Cleanly disables `Services\TPM` (`Start=4`, zero BIOS mod, zero renaming `tpm.sys`) with built-in BitLocker safety guard | **100% complete cure** (also stops kernel `cng.sys → tpm.sys` ~9-min RNG polling!) | **NO** while disabled (BitLocker MUST be OFF; Valorant Vanguard & old TPM passkeys won't work until restored) | **YES!** On Win11 Personal, sign in once with password → re-enroll **software-mode PIN + Fingerprint**! |
 
 ---
 
-## The Undocumented WebView2 Length-Limit Gotcha (~255 chars)
+## Quick Start (Out-of-the-Box Download — Just Double-Click)
 
-During live testing we discovered a critical, undocumented trap:
-- If the `HKLM\...\WebView2\AdditionalBrowserArguments` string (`*`) exceeds **~255/260 characters (`MAX_PATH`)**, the WebView2 loader **silently ignores the entire policy** and reverts to default flags (reloading `oneauth.dll`!).
-- Our script uses a carefully trimmed **235-character, 9-feature** `--disable-features` list (including `msPinWAMDLLsOnWin10`, `msEnableAADWebToBrowserSignIn`, and `msAllowMSAPrtSSOForNonMSAProfile`) that merges cleanly into WebView2 and eliminates **both** `oneauth.dll` and `aadWamExtension.dll` — even in WebView2 apps that load external web pages.
+Download **`ryzen-ftpm-stutter-mitigation-v1.1.0.zip`** from [**Releases**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) and unzip it anywhere.
+
+### Tier 1: Zero Side-Effects Mitigation (Start Here)
+1. Double-click **`1-Apply-Mitigation.cmd`** (choose `[1] Standard` or `[2] Full`, and accept UAC).
+2. Restart running WebView2 apps (or reboot), then double-click **`2-Verify-Mitigation.cmd`** to verify `oneauth.dll` and `aadWamExtension.dll` are eliminated (`CLEAN`).
+3. Roll back anytime via **`3-Revert-Mitigation.cmd`**.
+
+### Tier 2 (Optional Advanced): 100% Complete Cure by Detaching `tpm.sys`
+If you have **NO BitLocker**, don't play TPM-mandatory anti-cheat games (e.g., Valorant), and want to eliminate even the remaining ~8–9 min kernel `cng.sys → tpm.sys` RNG freezes:
+
+> **Mandatory 30-Second Anti-Lockout Checklist BEFORE Tier 2:**
+> 1. Confirm **BitLocker is OFF** on all drives (`4-Toggle-TPM-Driver-Advanced.cmd` option `[1]` checks this automatically and **refuses to disable TPM** if BitLocker is active).
+> 2. In *Settings → Accounts → Sign-in options → Additional settings*, turn **OFF** *"For improved security, only allow Windows Hello sign-in for Microsoft accounts on this device"*.
+> 3. Press **`Win + L`** and test signing in with your **Microsoft Account password** once!
+> 4. Note: Existing device-bound Windows Hello Passkeys sealed to the TPM will be unusable while TPM is disabled (cloud/phone/Bitwarden/1Password passkeys are unaffected).
+
+Then:
+1. Double-click **`4-Toggle-TPM-Driver-Advanced.cmd`** → run `[1]` to audit safety, then `[2]` to set `HKLM:\SYSTEM\CurrentControlSet\Services\TPM\Start = 4` (keeps `AMD PSP 10.0 Device` untouched and never renames `tpm.sys`).
+2. Reboot. If lock screen says PIN unavailable, click **Sign-in options → Password** to enter desktop.
+3. Open *Settings → Accounts → Sign-in options* → re-create your PIN and re-enroll your **Fingerprint** (Windows 11 Personal falls back cleanly to software-protected PIN + Fingerprint!).
+4. Want to undo anytime? Run **`4-Toggle-TPM-Driver-Advanced.cmd`** → `[3]` (`Start = 3`) and reboot — everything (including original TPM passkeys) comes right back!
 
 ---
 
-## Quick Start (100% Reversible)
+## Key Forensic Findings (Why This Repo Exists)
 
-### Option A: Out-of-the-Box Download (Recommended — Just Double-Click)
+Full millisecond-level ETW captures & timelines are documented in [docs/CASE_STUDY.md](docs/CASE_STUDY.md):
 
-1. Download the latest release zip (**`ryzen-ftpm-stutter-mitigation-v1.0.2.zip`**) from [**Releases**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) and unzip it anywhere.
-2. Double-click **`1-Apply-Mitigation.cmd`** (choose `[1] Standard` or `[2] Full`, and accept the UAC prompt).
-3. Restart your running WebView2 apps (or reboot), then double-click **`2-Verify-Mitigation.cmd`** to verify `oneauth.dll` and `aadWamExtension.dll` are completely eliminated.
-4. Want to undo everything anytime? Double-click **`3-Revert-Mitigation.cmd`**.
+1. **Hidden Trigger #1 (User-space)**: Ordinary non-Microsoft WebView2 desktop apps silently load `oneauth.dll` + `aadWamExtension.dll` → `TokenBroker` → `wlidsvc` → `tbs.dll` → **18×66 ms all-core hardware freeze (`1,146 ms`)** + `21× Audio Event 118` while `Max DPC = 0.44 ms`.
+2. **Undocumented WebView2 ~255-char (`MAX_PATH`) Limit**: Setting `AdditionalBrowserArguments` (`*`) over ~255 chars causes WebView2 to **silently ignore the entire policy**. Our live-verified **235-char, 9-feature** list (including `msPinWAMDLLsOnWin10`, `msEnableAADWebToBrowserSignIn`, `msAllowMSAPrtSSOForNonMSAProfile`) eliminates both `oneauth.dll` and `aadWamExtension.dll` even in WebView2 apps loading external websites.
+3. **Hidden Trigger #2 (Kernel-space)**: In a follow-up 51-minute trace (`7.28M` events, `0` dropped) with **0 `oneauth.dll` loads** and `wlidsvc` completely stopped, `SampledProfile` caught `PID=4 (System) TID=488` calling `tpm.sys` on a clockwork **~8–9 minute cadence** (`11:03:12`, `11:12:11`, `11:21:10`, `11:29:11`, and `11:37:59.554` — **1.2 ms before an 18×66 ms = `1,156 ms` freeze**!), proving Windows `cng.sys` kernel RNG reseeding hits the same AMD `PA-410` SPI-flash stall even when user-space is completely quiet.
+4. **Why NOT Modded BIOS**: AMD fTPM firmware runs inside the cryptographically signed AMD PSP. Community tools like `Smokeless_UMAF` can only disable fTPM (not upgrade firmware `3.57.x` to `3.92+`), while flashing untrusted modded BIOSes risks bricking the laptop. Cleanly setting `Services\TPM Start=4` achieves the exact same 100% cure with **zero brick risk**.
 
-### Option B: PowerShell / CLI Usage
+---
 
-#### 1. Apply the 2-Layer Global Policy (Administrator PowerShell)
+## CLI / PowerShell Usage
 
 ```powershell
-# Layer 1 (Edge OS-SSO policies) + Layer 2 (WebView2 235-char 9-feature global loader policy)
-# Keeps your Microsoft Account and Edge bookmark/password sync working!
-.\scripts\Apply-WebView2Mitigation.ps1
-
-# Optional: also disable Windows CloudContent, Store auto-download, and Search cloud highlights
-.\scripts\Apply-WebView2Mitigation.ps1 -IncludeSystemPolicies
-```
-
-> Supports `-WhatIf` if you want to preview every registry key before writing.
-
-### 2. Restart Running WebView2 Apps & Verify Live
-
-Close and reopen your WebView2 apps (or reboot), then run (no admin required):
-
-```powershell
-.\scripts\Verify-Mitigation.ps1
-```
-
-Expected output for Win32 WebView2 apps:
-```text
-Length : 235 chars (MUST be < 255 to avoid silent WebView2 drop)
-PID=... Host=YourWebView2App.exe  FlagsApplied=True  | CLEAN (0 oneauth/aadWamExtension DLLs)
-```
-
-> **Note on `SearchHost.exe`**: Windows Search runs inside an AppContainer sandbox and ignores Win32 `AdditionalBrowserArguments`. Running with `-IncludeSystemPolicies` (or turning off *Microsoft Account* & *Work/School Account* under *Settings → Privacy & security → Search*) suppresses its cloud-account probes cleanly.
-
-### 3. Roll Back Anytime (One Command)
-
-```powershell
+# Tier 1: Apply / Verify / Revert
+.\scripts\Apply-WebView2Mitigation.ps1                  # Add -IncludeSystemPolicies for full cleanup
+.\scripts\Verify-Mitigation.ps1                         # Non-elevated live check
 .\scripts\Revert-WebView2Mitigation.ps1 -IncludeSystemPolicies
+
+# Tier 2: Inspect / Disable / Restore TPM Driver
+.\scripts\Set-TpmDriverState.ps1 -Action Status         # Read-only BitLocker & TPM audit
+.\scripts\Set-TpmDriverState.ps1 -Action Disable        # Admin; aborts if BitLocker is active
+.\scripts\Set-TpmDriverState.ps1 -Action Enable         # Admin; restores Start=3
 ```
-
----
-
-## What Else Helps (Optional Complementary Tweaks)
-
-1. **Remove / disable background permissions** for UWP apps you don't use (e.g., Widgets `MicrosoftWindows.Client.WebExperience`, Cross-Device `MicrosoftWindows.CrossDevice`, Store background tasks).
-2. **Disable Windows Hello / PIN** if you don't rely on it, or simply keep your Microsoft Account + apply this mitigation to cut the most frequent background TPM triggers dramatically.
-3. **Always verify first**: Hardware freezes can also come from NVMe SSDs, GPU drivers, or Wi-Fi DPC spikes. Use [**win-flight-recorder**](https://github.com/ATP-01/win-flight-recorder) to confirm your exact root cause.
 
 ## License
 

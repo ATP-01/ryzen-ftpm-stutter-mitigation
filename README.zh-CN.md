@@ -1,111 +1,81 @@
-# AMD Ryzen 5000 笔记本 fTPM 卡顿缓解方案（免更新 BIOS / 保留微软账户）
+# AMD Ryzen 5000 笔记本 fTPM 卡顿分级缓解与彻底根治方案（免刷 BIOS / 保留微软账户与指纹）
 
 [English](./README.md) | 简体中文
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![OS: Windows 10/11](https://img.shields.io/badge/OS-Windows%2010%2F11-0078D6.svg)](#)
 
-**专为停更在 AGESA 1.2.0.7 之前的老款 AMD Ryzen 5000 笔记本（AMD 公告 `PA-410`）打造的实测有效、100% 可逆的 1–2 秒音频爆音/鼠标冻屏缓解方案——无需退出微软账户，也不破坏 Edge 书签/密码同步。**
+**专为停更在 AGESA 1.2.0.7 之前的老款 AMD Ryzen 5000 笔记本（AMD 公告 `PA-410`）打造的实测有效、100% 可逆的“两级方案”——不刷高危魔改 BIOS、不退出微软账户，哪怕走第二级根治也能在 Win11 个人版下保留指纹与 PIN 解锁！**
 
 > **还不确定你的卡顿到底是不是 AMD fTPM 引起的？**
-> 推荐先用配套通用抓包工具 [**win-flight-recorder**](https://github.com/ATP-01/win-flight-recorder)（零 ADK 纯 Python ETW 鉴证器）抓一次现场，它能直接识别 LatencyMon 抓不到的全核硬件冻屏空洞。
+> 推荐先用配套通用抓包工具 [**win-flight-recorder**](https://github.com/ATP-01/win-flight-recorder)（零 ADK 纯 Python ETW 鉴证器）抓一次现场，它能直接抓出 LatencyMon 根本看不到的全核硬件冻屏空洞。
 
 ---
 
-## 问题背景
+## 两级方案怎么选？（均 100% 可逆，且均保留微软账户）
 
-2021 年前后发布的大量 AMD Ryzen 5000 轻薄本（如小米笔记本 Pro 14 锐龙版及多款旧款 OEM 机型），厂商 BIOS 停更在 **AGESA 1.2.0.7 之前**（fTPM 固件停留在 `3.57.x` 而非修复后的 `3.92+`），且 OEM 锁死了 BIOS，**没有任何关闭 fTPM 的开关**。
+通过多轮毫秒级 ETW 内核抓包，我们完整证实了 Windows 11 下触发老款 AMD fTPM 固件（`3.57.x`）卡死的**两条独立暗线**：
 
-当 Windows 后台触发特定 TPM 校验/NVRAM 操作时（AMD 官方公告 **PA-410**），SPI Flash 总线阻塞会导致**全机所有 CPU 核心同时硬件卡死 1–2 秒**：
-- 声音出现机械电音/卡顿爆音（`Microsoft-Windows-Audio Event 118: Pump: missed deadline`）
-- 鼠标指针与画面瞬间冻住
-- **LatencyMon 查不出来**：因为卡死发生在操作系统内核之下，软件层面的 DPC/ISR 耗时完全正常（实测最大 DPC 仅 `0.44 ms`、最大 ISR 仅 `0.13 ms`）
+1. **应用层触发线**：第三方 **WebView2** 桌面应用静默加载 `oneauth.dll` + `aadWamExtension.dll` → `TokenBroker` → `wlidsvc` → `tbs.dll` → 触发 1.2 秒冻屏。
+2. **内核层定时触发线**：哪怕应用层彻底清零，Windows 内核自身 **`cng.sys`（`PID=4 System`）** 也会每 **~8~9 分钟** 定时调一次 `tpm.sys`（`TPM2_GetRandom`）采熵播种——这正是 Linux 内核 `6.4+` 专门针对老 AMD fTPM 屏蔽 `hwrng` 的同一个底层 Bug！
 
-网上常见方案大多要求“彻底退出微软账户/重装系统/买外置 TPM”，但我们通过 ETW 抓包发现了日常最容易被忽略的**高频隐蔽诱因**。
-
----
-
-## 我们实测抓到的隐蔽触发链
-
-通过 288 MB 纯内存环形 WPR 抓包（`0` 丢事件），我们在打开一个**普通第三方 WebView2 桌面应用**时，抓到了完整的毫秒级触发证据链：
-
-```text
-启动第三方 WebView2 应用
-  └─► msedgewebview2.exe 加载 oneauth.dll (+0 ms)
-        └─► 加载 aadWamExtension.dll (+27 ms)
-              └─► TokenBroker (svchost) -> BackgroundTaskHost (AAD.Core.dll) (+90 ms)
-                    └─► wlidsvc (svchost) 加载 wlidsvc.dll (+143 ms) 与 tbs.dll [TPM 基础服务] (+187 ms)
-                          └─► 仅 35 ms 后：全机 16 核爆发 18 次连续硬件冻屏空洞
-                              （16 × 63–69 ms + 47 ms + 40 ms = 累计冻结 1,146.4 ms，期间最大 DPC 仅 0.44 ms！）
-                                └─► audiodg.exe 连续报 21 次 Audio Event 118（音频泵错失截止时间 -506 ms）
-```
-
-也就是说，哪怕你**完全不打开微软商店、小组件或 Edge**，日常任意第三方 WebView2 应用启动时，内核都会静默加载 `oneauth.dll` 和 `aadWamExtension.dll` 去探测系统微软账户（WAM → `wlidsvc` → `tbs.dll`），从而反复引爆老版本 fTPM 的硬件卡顿！
-
-完整毫秒级抓包复盘见：[docs/CASE_STUDY.zh-CN.md](docs/CASE_STUDY.zh-CN.md)。
+| 方案级别 | 原理 | 防卡顿效果 | 保留 TPM 2.0 / BitLocker / 无畏契约 / 本机硬件通行密钥？ | 保留微软账户与指纹？ |
+|---|---|---|---|---|
+| **第一级：无副作用缓解**（`1-Apply-Mitigation.cmd`） | 写入全局 `HKLM` Edge + WebView2 9 参数（`235` 字符，`< 255` 上限） | 彻底消灭**所有应用层 / WebView2** 高频触发（51 分钟实测 `oneauth.dll` 0 加载、`wlidsvc` 0 启动），仅剩内核每 9 分钟采熵偶发撞上的极低频抖动 | **完全保留（0 副作用）** | **完全保留** |
+| **第二级：100% 彻底根治**（`4-Toggle-TPM-Driver-Advanced.cmd`） | 干净禁用 `Services\TPM`（`Start=4`，不刷 BIOS、不改名系统文件），内置 BitLocker 硬保护检查 | **100% 彻底 0 卡顿**（连内核 `cng.sys → tpm.sys` 9 分钟周期采熵一起切断！） | 禁用期间 **不可用**（必须关闭 BitLocker；强 TPM 反作弊如无畏契约与旧硬件通行密钥暂不可用，恢复后即回来） | **可以保留！** Win11 个人版用密码进一次桌面后，可顺利重录 **软件保护模式 PIN + 指纹**！ |
 
 ---
 
-## 独家实测大坑：WebView2 策略 ~255 字符静默失效限制
+## 快速开始（直接下载解压，双击即可）
 
-在实测验证中我们踩出一个**官方文档未写明的关键坑**：
-- 如果注册表 `HKLM\...\WebView2\AdditionalBrowserArguments` 下的 `*` 值长度超过 **~255/260 字符（`MAX_PATH`）**，WebView2 加载器会**静默丢弃整条策略**，不会报错，但进程会退回默认参数并继续加载 `oneauth.dll`！
-- 本仓库脚本采用经过实测打磨的 **235 字符 / 9 个精准特性开关**（包含 `msPinWAMDLLsOnWin10`、`msEnableAADWebToBrowserSignIn` 与 `msAllowMSAPrtSSOForNonMSAProfile`），既稳稳低于长度限制，又能同时将本地页面与加载外网页面的 Win32 WebView2 进程里的 **`oneauth.dll` 与 `aadWamExtension.dll` 彻底清零**。
+前往 [**Releases 页面**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) 下载最新版 **`ryzen-ftpm-stutter-mitigation-v1.1.0.zip`** 并解压到任意目录。
+
+### 第一级：零副作用应用层缓解（建议所有人先做这步）
+1. 双击 **`1-Apply-Mitigation.cmd`**（按提示选 `[1] Standard` 仅 WebView2/Edge 策略 或 `[2] Full` 含系统云搜索/商店清理，点“是”授予管理员权限）。
+2. 重启运行中的 WebView2 应用（或重启电脑），双击 **`2-Verify-Mitigation.cmd`** 验证 `oneauth.dll` 与 `aadWamExtension.dll` 已清零（`CLEAN`）。
+3. 随时想一键恢复默认？双击 **`3-Revert-Mitigation.cmd`** 即可。
+
+### 第二级（进阶）：100% 彻底根治（禁用 `tpm.sys` 驱动挂载）
+如果你的电脑 **没开 BitLocker**、不玩《无畏契约》这类强校验 TPM 2.0 的反作弊游戏，且希望把最后那点内核每 9 分钟采熵导致的偶发冻屏也彻底清零：
+
+> **执行第二级前必做的 30 秒“防锁门检查清单”：**
+> 1. **确认所有盘未开启 BitLocker 加密**（`4-Toggle-TPM-Driver-Advanced.cmd` 选 `[1]` 会自动检查，且 `[2]` 发现任一盘开启 BitLocker 会**直接拒绝执行**以防触发恢复密钥蓝屏）。
+> 2. 在 **设置 → 账户 → 登录选项 → 其他设置** 中，关闭 **「为了提高安全性，仅允许此设备上的 Microsoft 账户使用 Windows Hello 登录」**。
+> 3. 按 **`Win + L`** 锁屏，亲手点 **登录选项 → 密码** 用你的微软账户密码成功解锁一次！
+> 4. 提前知晓：原先绑定在本机 Windows Hello 硬件 TPM 里的旧通行密钥在禁用期间无法解锁（存在 Bitwarden / 1Password / 手机扫码的通行密钥不受影响）。
+
+操作步骤：
+1. 双击 **`4-Toggle-TPM-Driver-Advanced.cmd`** → 先选 `[1]` 做只读体检，确认 BitLocker 为 `Safe` 后，选 `[2]` 将 `HKLM:\SYSTEM\CurrentControlSet\Services\TPM\Start` 设为 `4`（不动 `AMD PSP 10.0 Device`，不改系统文件）。
+2. 重启电脑。若锁屏提示 PIN 不可用，点 **登录选项 → 密码** 进桌面。
+3. 打开 **设置 → 账户 → 登录选项**，重设 PIN 并重新录入 **指纹**（已在本机 Windows 11 个人版实测完美重录并使用！）。
+4. 随时想无损复原？双击 **`4-Toggle-TPM-Driver-Advanced.cmd`** → 选 `[3]` 恢复 `Start = 3` 重启，原有 TPM 与旧通行密钥立刻原样回来。
 
 ---
 
-## 快速开始（100% 可逆）
+## 本仓库的 4 项独家实战发现
 
-### 方式一：直接下载开箱即用（推荐，双击即可）
+完整毫秒级抓包证据见 [docs/CASE_STUDY.zh-CN.md](docs/CASE_STUDY.zh-CN.md)：
 
-1. 前往 [**Releases 页面**](https://github.com/ATP-01/ryzen-ftpm-stutter-mitigation/releases/latest) 下载最新版 **`ryzen-ftpm-stutter-mitigation-v1.0.2.zip`** 并解压到任意目录。
-2. 双击 **`1-Apply-Mitigation.cmd`**（按提示选 `[1] Standard` 仅 WebView2/Edge 策略 或 `[2] Full` 含系统云搜索/后台清理，点“是”授予管理员权限）。
-3. 重启运行中的 WebView2 应用（或重启电脑），双击 **`2-Verify-Mitigation.cmd`** 实时验证 `oneauth.dll` 与 `aadWamExtension.dll` 是否已彻底清零。
-4. 随时想一键恢复默认？双击 **`3-Revert-Mitigation.cmd`** 即可。
+1. **应用层隐蔽诱因**：哪怕你根本没开微软软件，普通第三方 WebView2 应用也会悄悄拉起 `oneauth.dll` + `aadWamExtension.dll` → `TokenBroker` → `wlidsvc` → `tbs.dll` → 爆发 **18 × 66 ms = `1,146 ms` 全核冻屏** + `21 次 Audio Event 118`，而 LatencyMon 测出的 DPC 只有 `0.44 ms`。
+2. **WebView2 未公开的 ~255 字符截断大坑**：`AdditionalBrowserArguments` 超过 ~255 字符会被 WebView2 **静默丢弃**；且加载外网的 WebView2 应用仅禁 6 参数仍会漏加载 `aadWamExtension.dll`。本仓库采用的 **235 字符 / 9 参数**（含 `msPinWAMDLLsOnWin10`、`msEnableAADWebToBrowserSignIn`、`msAllowMSAPrtSSOForNonMSAProfile`）已实测将本地与外网型 WebView2 应用双双清零。
+3. **内核层 `cng.sys → tpm.sys` 9 分钟周期采熵实锤**：在清零 `oneauth.dll` 后的 51 分钟满格抓包（`728 万` 事件、0 丢事件）中，我们直接从 `SampledProfile` 抓到 `PID=4 (System) TID=488` 每隔 **~8~9 分钟** 准时调用 `tpm.sys`（`11:03:12`、`11:12:11`、`11:21:10`、`11:29:11`、`11:37:59.554` —— 仅 **1.2 ms 后** 爆发 **18 × 66 ms = `1,156 ms` 冻屏**！），彻底解释了为什么只清应用层无法 100% 归零。
+4. **为什么不建议找“魔改 BIOS”**：AMD fTPM 固件运行在带硬件签名校验的 AMD PSP 中，社区免刷机工具 `Smokeless_UMAF` 也只能关掉 fTPM 而无法把旧固件升级到修复版，强刷第三方魔改 BIOS 更是极易变砖。直接设置 `Services\TPM Start=4` 即可零变砖风险实现同等的 100% 根治，且一键可逆。
 
-### 方式二：PowerShell 命令行用法
+---
 
-#### 1. 应用双层全局策略（需管理员 PowerShell）
+## PowerShell 命令行用法
 
 ```powershell
-# 第一层（Edge OS 单点登录策略）+ 第二层（WebView2 全局 235 字符 9 参数加载器策略）
-# 保留你的 Windows 微软账户，且不影响 Edge 自身的书签/密码同步！
-.\scripts\Apply-WebView2Mitigation.ps1
-
-# 可选：同时关闭 Windows CloudContent、微软商店后台自动下载、Windows 搜索云账户推荐
-.\scripts\Apply-WebView2Mitigation.ps1 -IncludeSystemPolicies
-```
-
-> 支持加上 `-WhatIf` 参数，先预览将写入的注册表项再执行。
-
-### 2. 重启运行中的 WebView2 应用并实时验证
-
-退出重开你的 WebView2 应用（或重启一次电脑），然后运行验证脚本（无需管理员权限）：
-
-```powershell
-.\scripts\Verify-Mitigation.ps1
-```
-
-正常生效后，你会看到类似输出：
-```text
-Length : 235 chars (MUST be < 255 to avoid silent WebView2 drop)
-PID=... Host=YourWebView2App.exe  FlagsApplied=True  | CLEAN (0 oneauth/aadWamExtension DLLs)
-```
-
-> **关于 `SearchHost.exe` 的说明**：Windows 搜索运行在 AppContainer 沙箱内，不会读取 Win32 的 `AdditionalBrowserArguments`。加上 `-IncludeSystemPolicies`（或在「设置 → 隐私和安全性 → 搜索」里关闭“Microsoft 账户 / 工作或学校账户”云搜索）即可堵住它的后台探测。
-
-### 3. 一键回滚恢复默认
-
-```powershell
+# 第一级：应用 / 验证 / 回滚
+.\scripts\Apply-WebView2Mitigation.ps1                  # 加 -IncludeSystemPolicies 同步清理云搜索/商店
+.\scripts\Verify-Mitigation.ps1                         # 无需管理员实时检查
 .\scripts\Revert-WebView2Mitigation.ps1 -IncludeSystemPolicies
+
+# 第二级：体检 / 禁用 / 恢复 TPM 驱动
+.\scripts\Set-TpmDriverState.ps1 -Action Status         # 只读检查 BitLocker 与 TPM 状态
+.\scripts\Set-TpmDriverState.ps1 -Action Disable        # 需管理员；检测到 BitLocker 会自动中止
+.\scripts\Set-TpmDriverState.ps1 -Action Enable         # 需管理员；恢复默认 Start=3
 ```
-
----
-
-## 进阶补充建议
-
-1. **精简不需要的 UWP 后台**：关闭或卸载不用的小组件（`MicrosoftWindows.Client.WebExperience`）、跨设备体验（`MicrosoftWindows.CrossDevice`）以及微软商店后台运行权限。
-2. **先抓包再对症下药**：同样表现为“1–2 秒卡顿”，也可能是网卡/显卡 DPC 飙升或固态硬盘缓存刷写导致。强烈建议先用 [**win-flight-recorder**](https://github.com/ATP-01/win-flight-recorder) 抓一次 ETW 确认是不是 fTPM。
 
 ## 开源协议
 

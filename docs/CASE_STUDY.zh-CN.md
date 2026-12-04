@@ -64,3 +64,28 @@
 ### 关于 Edge / WebView2 更新后的持久性
 - 两层策略均写入 `HKLM:\SOFTWARE\Policies\Microsoft\Edge\...`，不会被 Edge 或 WebView2 常规升级覆盖，且对本机所有用户全局生效。
 - 在 WebView2 大版本升级后，可随时运行 `scripts/Verify-Mitigation.ps1` 确认特性开关仍处于生效状态。
+
+## 5. 51 分钟复测新突破：抓到 Windows 内核 `cng.sys → tpm.sys` 每 8~9 分钟定时采熵
+
+应用 9 参数 WebView2 缓解后，日常开软件触发的卡顿已大幅下降。为了验证是否还存在其他暗线，我们录制了一份长达 **51 分钟** 的满格环形抓包（`288 MB`，`7,281,628` 条事件，`0` 丢事件），结果又抓到了一次 `1,156 ms` 冻屏（连续 `18` 个 65–70 ms 空洞 + `24 次 Audio Event 118`）：
+
+- **整整 51 分钟内 `oneauth.dll` 加载次数**：**`0`**
+- **`wlidsvc` 服务状态**：**`Stopped`（全程未启动！）**
+- **冻屏前 5 秒内新进程 / 新 DLL / 新线程事件**：**`0`**
+
+将 `SampledProfile` 指令地址映射到驱动模块与线程 ID 后，真正藏在最底层的第二号元凶现身——**Windows 内核自身（`PID=4 System, TID=488`）每隔 ~8~9 分钟准时调用一次 `tpm.sys`**：
+
+```text
+[11:03:12.150] PID=4 (System) TID=488 | tpm.sys
+[11:12:11.172] PID=4 (System) TID=488 | tpm.sys  （+8分59秒）
+[11:21:10.477] PID=4 (System) TID=488 | tpm.sys  （+8分59秒）
+[11:29:11.393] PID=4 (System) TID=488 | tpm.sys  （+8分01秒）
+[11:37:59.554] PID=4 (System) TID=488 | tpm.sys  （+8分48秒 —— 仅 1.2 ms 后爆发 18×66 ms 冻屏！）
+[11:38:00.893] PID=4 (System) TID=488 | tpm.sys  （冻屏结束瞬间返回！）
+```
+
+### 底层机理与第二级彻底根治验证
+- Windows 内核 `cng.sys`（`Microsoft-Windows-Crypto-RNG`）每 8~9 分钟会调一次 `tpm.sys`（`TPM2_GetRandom`）收集硬件熵给系统随机数池重新播种。多数时候仅耗时几毫秒（如 `11:03`~`11:29`），但只要老款 `3.57.0.5` AMD fTPM 固件恰好在某次采熵时撞上内部 SPI Flash 擦写周期（`11:37:59.554`），全机 16 核就会被焊死 1.15 秒。
+- **Linux 内核 6.4+** 正是靠在内核黑名单禁用受影响 AMD fTPM 的 `hwrng`（`TPM2_GetRandom`）彻底修掉了此问题，但 Windows 未提供单独关闭 `cng.sys` 向 TPM 采熵的开关。
+- **第二级根治实测**：由于设备管理器里 `ACPI\MSFT0101` 的“禁用设备”按钮被灰掉，通过设置 `HKLM:\SYSTEM\CurrentControlSet\Services\TPM\Start = 4`（使用内置 BitLocker 防护校验的 `scripts/Set-TpmDriverState.ps1 -Action Disable`，并提前关闭“仅允许 Windows Hello 登录”且通过 `Win+L` 测通密码登录），重启后设备管理器中 `受信任的平台模块 2.0` 进入 `CM_PROB_DISABLED_SERVICE` 断开状态（`Win32_Tpm` 为空、`AMD PSP 10.0 Device` 正常 `OK`，无需魔改 BIOS 也不必改名 `tpm.sys`）。重启后在 Windows 11 个人版下用微软账户密码登录一次，即可成功在**软件保护模式下重新录入 PIN 与指纹**，完整保留微软账户与指纹解锁。
+
